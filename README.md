@@ -15,6 +15,7 @@ DeepSeek Harness (dsh) 插件：会话转录归档器。把每次会话的用户
 - **`/transcript`**：当前会话记录条数、中文字符/总字符数、JSONL 位置。
 - **`/transcript-export`**：渲染当前会话为 Markdown（用户/助手二级标题、工具行内联、思考折叠块）。
 - **自动归档**：`session/disposed` 时自动 flush Markdown 到 `dataDir/markdown/<sessionId>.md`。
+- **Sidecar 契约**：月度 JSONL 的 `v:1` 字段、追加写与坏行恢复规则见 [`SIDECAR-SCHEMA.md`](SIDECAR-SCHEMA.md)。下游插件按该契约读取，不要自行改字段语义。
 - **容错**：崩溃半行跳过并计数；提取器对未知 payload 形状降级为"少文本"而非崩溃。
 
 ## 配置
