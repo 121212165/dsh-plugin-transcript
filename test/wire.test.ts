@@ -172,3 +172,16 @@ test('session/disposed flushes a markdown archive; /transcript-export renders on
   assert.equal(empty.kind, 'error');
   assert.ok(empty.text.includes('还没有可导出的转录'), empty.text);
 });
+
+test('tool arguments that are already serialized JSON are stored once, not double encoded', () => {
+  const { listeners, dataDir } = mount();
+  const session = { id: 'session-wire-toolarg' };
+  const args = JSON.stringify({ sessionId: '', query: '台账' });
+  fire(listeners, 'session/event', session, { type: 'tool/call', data: { name: 'read_file', arguments: args, turn: 1 } });
+
+  const file = readdirSync(dataDir)[0]!;
+  const toolRecord = parseJsonl(readFileSync(join(dataDir, file), 'utf8')).records.find((record) => record.sessionId === 'session-wire-toolarg')!;
+  assert.equal(toolRecord.kind, 'tool');
+  assert.equal(toolRecord.text, args);
+  assert.ok(!toolRecord.text.includes('\\"'), `argument preview must not be double encoded: ${toolRecord.text}`);
+});

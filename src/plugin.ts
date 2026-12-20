@@ -100,7 +100,9 @@ export function apply(ctx: Context, config: Config): void {
     if (event.type === 'tool/call' && config.captureTools) {
       const data = event.data as { name?: unknown; arguments?: unknown; turn?: unknown } | undefined;
       if (typeof data?.name === 'string') {
-        const preview = data.arguments === undefined ? '' : JSON.stringify(data.arguments).slice(0, 500);
+        const preview = data.arguments === undefined
+          ? ''
+          : (typeof data.arguments === 'string' ? data.arguments : JSON.stringify(data.arguments)).slice(0, 500);
         append(sessionId, { kind: 'tool', at, who: data.name, text: preview, turn: typeof data.turn === 'number' ? data.turn : undefined });
       }
     }
