@@ -7,7 +7,7 @@
  * @module test/wire
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, readdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, readdirSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -86,30 +86,39 @@ test('a user/assistant/tool exchange lands in the monthly JSONL and /transcript 
   assert.ok(status.text.includes('.jsonl'), status.text);
 });
 
-test('system reminders, runtime snapshots, replays, empties, and titles stay out of the archive', () => {
+test('system notices stay out; replays after failure are dropped; deliberate repeated prompts are kept', () => {
   const { listeners, dataDir } = mount();
   const session = { id: 'session-wire-c' };
   fire(listeners, 'session/event', session, { type: 'session/title', data: { title: '台账盘点' } });
   fire(listeners, 'session/event', session, { type: 'user/message', data: { content: '<system-reminder>hidden plumbing</system-reminder>' } });
   fire(listeners, 'session/event', session, { type: 'user/message', data: { content: 'Current runtime context: cheatsheet' } });
+  fire(listeners, 'session/event', session, { type: 'user/message', data: { content: 'Current runtime context: snapshot', source: { kind: 'runtime-context' } } });
+  fire(listeners, 'session/event', session, { type: 'user/message', data: { content: '[model changed: a -> b]', source: { kind: 'model-selection' } } });
   fire(listeners, 'session/event', session, { type: 'user/message', data: { content: '' } });
   fire(listeners, 'session/event', session, { type: 'user/message', data: { content: { blocks: true } } });
-  fire(listeners, 'session/event', session, { type: 'user/message', data: { content: '盘点开始' } });
-  fire(listeners, 'session/event', session, { type: 'user/message', data: { content: '盘点开始' } });
+  // genuine prompt
+  fire(listeners, 'session/event', session, { type: 'user/message', data: { content: '盘点开始', source: { kind: 'user' } } });
+  // route failover replays the same prompt after an errored turn: drop the replay
+  fire(listeners, 'session/event', session, { type: 'turn/end', data: { reason: { kind: 'error' } } });
+  fire(listeners, 'session/event', session, { type: 'user/message', data: { content: '盘点开始', source: { kind: 'user' } } });
+  // a completed turn followed by the same prompt again is real user history: keep it
+  fire(listeners, 'session/event', session, { type: 'turn/end', data: { reason: { kind: 'completed' } } });
+  fire(listeners, 'session/event', session, { type: 'user/message', data: { content: '盘点开始', source: { kind: 'user' } } });
   fire(listeners, 'session/event', session, { type: 'assistant/message', data: {} });
   fire(listeners, 'session/event', session, { type: 'tool/call', data: { arguments: {} } });
 
   const file = readdirSync(dataDir)[0]!;
   const records = parseJsonl(readFileSync(join(dataDir, file), 'utf8')).records.filter((record) => record.sessionId === 'session-wire-c');
-  assert.equal(records.length, 1, `exactly one real turn recorded: ${records.length}`);
-  assert.equal(records[0]!.text, '盘点开始');
+  assert.equal(records.length, 2, `two real user turns recorded: ${records.length}`);
+  assert.deepEqual(records.map((record) => record.text), ['盘点开始', '盘点开始']);
   assert.ok(!records.some((record) => record.text.includes('台账盘点')), 'the tracked title is never persisted as a line');
+  assert.ok(!records.some((record) => record.text.includes('model changed')), 'host notices never masquerade as user messages');
 
   // session/title is kept in memory so the later markdown flush can use it (see dispose test)
   fire(listeners, 'session/event', session, { type: 'session/title', data: { title: 42 } });
   fire(listeners, 'session/event', session, { type: 'session/title', data: {} });
   const after = parseJsonl(readFileSync(join(dataDir, file), 'utf8')).records.filter((record) => record.sessionId === 'session-wire-c');
-  assert.equal(after.length, 1, 'malformed titles change nothing');
+  assert.equal(after.length, 2, 'malformed titles change nothing');
 });
 
 test('captureTools=false drops tool lines; stream frames reconstruct the assistant turn', () => {
@@ -184,4 +193,70 @@ test('tool arguments that are already serialized JSON are stored once, not doubl
   assert.equal(toolRecord.kind, 'tool');
   assert.equal(toolRecord.text, args);
   assert.ok(!toolRecord.text.includes('\\"'), `argument preview must not be double encoded: ${toolRecord.text}`);
+});
+
+test('markdown exports keep the full session id so same-prefix sessions never overwrite each other', () => {
+  const { commands, listeners, dataDir } = mount();
+  const exportCommand = commands.find((candidate) => candidate.name === 'transcript-export')!;
+  const a = { id: 'trcol-20261220-aaa' };
+  const b = { id: 'trcol-20261220-bbb' };
+  fire(listeners, 'session/event', a, { type: 'user/message', data: { content: '会话甲内容' } });
+  fire(listeners, 'session/event', b, { type: 'user/message', data: { content: '会话乙内容' } });
+
+  const ra = exportCommand.handler({ agent: a });
+  const rb = exportCommand.handler({ agent: b });
+  assert.equal(ra.kind, 'success', ra.text);
+  assert.equal(rb.kind, 'success', rb.text);
+  const files = readdirSync(join(dataDir, 'markdown')).sort();
+  assert.deepEqual(files, ['trcol-20261220-aaa.md', 'trcol-20261220-bbb.md']);
+  assert.ok(readFileSync(join(dataDir, 'markdown', 'trcol-20261220-aaa.md'), 'utf8').includes('会话甲内容'));
+  assert.ok(readFileSync(join(dataDir, 'markdown', 'trcol-20261220-bbb.md'), 'utf8').includes('会话乙内容'));
+
+  // dispose uses the same full-name rule
+  fire(listeners, 'session/disposed', a, {});
+  const filesAfter = readdirSync(join(dataDir, 'markdown')).sort();
+  assert.deepEqual(filesAfter, ['trcol-20261220-aaa.md', 'trcol-20261220-bbb.md']);
+});
+
+test('blocked markdown dir returns a normal error from /transcript-export', () => {
+  const { commands, listeners, dataDir } = mount();
+  const session = { id: 'session-wire-blockmd' };
+  fire(listeners, 'session/event', session, { type: 'user/message', data: { content: '要导出' } });
+  writeFileSync(join(dataDir, 'markdown'), 'blocker', 'utf8');
+  const exportCommand = commands.find((candidate) => candidate.name === 'transcript-export')!;
+  const result = exportCommand.handler({ agent: session });
+  assert.equal(result.kind, 'error', result.text);
+  assert.ok(result.text.includes('无法写出 Markdown'), result.text);
+  assert.ok(result.text.includes('目标路径被同名文件占用'), result.text);
+  // dispose must also stay contained
+  fire(listeners, 'session/disposed', session, {});
+});
+
+test('blocked dataDir returns normal errors from both commands instead of throwing', () => {
+  const { dataDir: tmp } = mount();
+  const blockedData = join(tmp, 'blocked-data');
+  writeFileSync(blockedData, 'not a directory', 'utf8');
+  const { commands } = mount({ dataDir: blockedData });
+  for (const name of ['transcript', 'transcript-export']) {
+    const result = commands.find((candidate) => candidate.name === name)!.handler({ agent: { session: { id: 'session-x' } } });
+    assert.equal(result.kind, 'error', `${name}: ${result.text}`);
+    assert.ok(result.text.includes('无法读取转录目录'), `${name}: ${result.text}`);
+    assert.ok(result.text.includes('目标路径被同名文件占用'), `${name}: ${result.text}`);
+  }
+});
+
+test('malformed transcript lines are counted and surfaced by /transcript, export and markdown', () => {
+  const { commands, listeners, dataDir } = mount();
+  const session = { id: 'session-wire-skips' };
+  fire(listeners, 'session/event', session, { type: 'user/message', data: { content: '正常记录' } });
+  const sidecar = join(dataDir, readdirSync(dataDir).find((f) => f.endsWith('.jsonl'))!);
+  writeFileSync(sidecar, readFileSync(sidecar, 'utf8') + 'not-json\n{"v":2,"sessionId":"future"}\n', 'utf8');
+  const status = commands.find((candidate) => candidate.name === 'transcript')!.handler({ agent: session });
+  assert.equal(status.kind, 'success', status.text);
+  assert.ok(status.text.includes('另跳过 2 行无法解析的转录'), status.text);
+  const exported = commands.find((candidate) => candidate.name === 'transcript-export')!.handler({ agent: session });
+  assert.equal(exported.kind, 'success', exported.text);
+  assert.ok(exported.text.includes('另跳过 2 行无法解析的转录'), exported.text);
+  const md = readFileSync(join(dataDir, 'markdown', 'wire-skips.md'), 'utf8');
+  assert.ok(md.includes('另跳过 2 行无法解析的转录'), md);
 });

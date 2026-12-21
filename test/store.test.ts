@@ -26,6 +26,9 @@ test('appends split by month; markdown flush works and survives a torn line', ()
   const all = store.readAll();
   assert.equal(all.records.length, 3);
   assert.equal(all.skipped, 1);
+  const stats = store.readSessionWithStats('s1');
+  assert.equal(stats.lines.length, 3);
+  assert.equal(stats.skipped, 1);
   const entries: TranscriptEntry[] = all.records
     .filter((line) => line.sessionId === 's1')
     .map((line) => ({ kind: line.kind, at: line.at, turn: line.turn, who: line.who, text: line.text }));

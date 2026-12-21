@@ -60,6 +60,13 @@ test('an empty transcript still renders a valid document', () => {
   assert.ok(md.startsWith('# Session abcdef12'));
 });
 
+test('skipped malformed lines are surfaced in the rendered header', () => {
+  const md = renderTranscript([{ kind: 'user', at: 'x', text: 'hi' }], { sessionId: 's1', skipped: 3 });
+  assert.ok(md.includes('> 1 条记录 · 导出于渲染时刻 · 另跳过 3 行无法解析的转录'), md);
+  const clean = renderTranscript([{ kind: 'user', at: 'x', text: 'hi' }], { sessionId: 's1', skipped: 0 });
+  assert.ok(!clean.includes('另跳过'), clean);
+});
+
 test('cjk counting distinguishes characters from total length', () => {
   assert.deepEqual(countWords('中文abc'), { chars: 5, cjk: 2 });
 });
