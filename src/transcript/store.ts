@@ -37,17 +37,31 @@ export class TranscriptStore {
     return { records, skipped };
   }
 
+  readSessionWithStats(sessionId: string): { lines: TranscriptLine[]; skipped: number } {
+    const all = this.readAll();
+    return { lines: all.records.filter((record) => record.sessionId === sessionId), skipped: all.skipped };
+  }
+
   readSession(sessionId: string): TranscriptLine[] {
-    return this.readAll().records.filter((record) => record.sessionId === sessionId);
+    return this.readSessionWithStats(sessionId).lines;
+  }
+
+  get markdownDir(): string {
+    return join(this.dataDir, 'markdown');
   }
 
   writeMarkdown(name: string, content: string): string {
-    const dir = join(this.dataDir, 'markdown');
-    mkdirSync(dir, { recursive: true });
-    const file = join(dir, name);
+    mkdirSync(this.markdownDir, { recursive: true });
+    const file = join(this.markdownDir, name);
     writeFileAtomic(file, content);
     return file;
   }
+}
+
+/** Full safe session id used as the markdown file name (never truncated). */
+export function markdownFileName(sessionId: string): string {
+  const base = sessionId.replace(/^session-/, '').replace(/[^\p{L}\p{N}._-]+/gu, '_');
+  return `${base || 'session'}.md`;
 }
 
 

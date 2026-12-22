@@ -34,6 +34,7 @@ export declare function textFromStreamChunks(chunks: unknown): {
 export declare function renderTranscript(entries: TranscriptEntry[], meta: {
     sessionId: string;
     title?: string | undefined;
+    skipped?: number | undefined;
 }): string;
 export declare function countWords(text: string): {
     chars: number;

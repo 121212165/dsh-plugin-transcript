@@ -85,11 +85,14 @@ export function textFromStreamChunks(chunks: unknown): { body: string; reasoning
   return { body, reasoning };
 }
 
-export function renderTranscript(entries: TranscriptEntry[], meta: { sessionId: string; title?: string | undefined }): string {
+export function renderTranscript(entries: TranscriptEntry[], meta: { sessionId: string; title?: string | undefined; skipped?: number | undefined }): string {
   const lines: string[] = [];
   const heading = meta.title ? `# ${meta.title}` : `# Session ${meta.sessionId.slice(0, 8)}`;
   lines.push(heading, '');
-  if (entries.length) lines.push(`> ${entries.length} 条记录 · 导出于渲染时刻`, '');
+  if (entries.length) {
+    const skippedNote = meta.skipped && meta.skipped > 0 ? ` · 另跳过 ${meta.skipped} 行无法解析的转录` : '';
+    lines.push(`> ${entries.length} 条记录 · 导出于渲染时刻${skippedNote}`, '');
+  }
   for (const entry of entries) {
     if (entry.kind === 'user') {
       lines.push(`## 👤 用户`, '', entry.text, '');
